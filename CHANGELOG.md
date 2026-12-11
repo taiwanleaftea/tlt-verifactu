@@ -2,6 +2,16 @@
 
 All notable changes to `tlt-verifactu` will be documented in this file.
 
+## 2.4.0 - 2026-12-11
+
+### Security
+
+- Upgrade `robrichards/xmlseclibs` from `^3.1` to `^5.0` to address security advisories affecting the 3.1 series.
+
+### Fixed
+
+- Preserve XAdES-EPES signatures when saving signed registration and cancellation records and when submitting them to AEAT with `online_sign_records` enabled.
+
 ## 2.3.1 - 2026-10-08
 
 ### Added

@@ -3,6 +3,9 @@
 namespace Taiwanleaftea\TltVerifactu\Test\Verifactu;
 
 use Closure;
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -10,6 +13,9 @@ use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use RobRichards\XMLSecLibs\XMLSecurityDSig;
+use RobRichards\XMLSecLibs\XMLSecurityKey;
 use RuntimeException;
 use SoapClient;
 use SoapFault;
@@ -116,6 +122,58 @@ class OnlineRegistryModeTest extends TestCase
         $this->assertStringContainsString('<ds:Signature', $record->signed_xml);
         $this->assertNotNull($record->sent_at);
         $this->assertNotNull($record->accepted_at);
+    }
+
+    #[TestWith(['registration', 'RegistroAlta'])]
+    #[TestWith(['cancellation', 'RegistroAnulacion'])]
+    public function test_online_signing_preserves_the_record_signature_in_the_soap_request(string $operation, string $recordName): void
+    {
+        config()->set('tlt-verifactu.online_sign_records', true);
+
+        $soapClient = new FakeVerifactuSoapClient((object) [
+            'EstadoEnvio' => 'Correcto',
+            'RespuestaLinea' => (object) [
+                'EstadoRegistro' => EstadoRegistro::ACCEPTED->value,
+            ],
+        ]);
+        $response = $this->sendRegistryOperation($this->configuredVerifactu($soapClient), $operation);
+        $this->assertTrue($response->success);
+
+        $transport = new class(null, ['location' => 'http://localhost/', 'uri' => 'urn:verifactu-test']) extends SoapClient
+        {
+            public string $request;
+
+            public function __doRequest(string $request, string $location, string $action, int $version, bool $oneWay = false): ?string
+            {
+                $this->request = $request;
+
+                return '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body/></soap:Envelope>';
+            }
+        };
+        $transport->__soapCall($soapClient->calls[0]['name'], $soapClient->calls[0]['args']);
+
+        $storedXml = DB::table('verifactu_records')->where('id', $response->registryRecordId)->value('signed_xml');
+        $this->assertIsString($storedXml);
+        $this->assertSame($storedXml, $response->signedRequest);
+        $this->assertStringContainsString($storedXml, $transport->request);
+
+        $soap = new DOMDocument;
+        $this->assertTrue($soap->loadXML($transport->request));
+        $xpath = new DOMXPath($soap);
+        $xpath->registerNamespace('soap', 'http://schemas.xmlsoap.org/soap/envelope/');
+        $xpath->registerNamespace('sfLR', AEAT::SFLR_NAMESPACE);
+        $xpath->registerNamespace('sf', AEAT::SF_NAMESPACE);
+        $record = $xpath->query('/soap:Envelope/soap:Body//sfLR:RegFactuSistemaFacturacion/sfLR:RegistroFactura/sf:'.$recordName)->item(0);
+        $this->assertInstanceOf(DOMElement::class, $record);
+
+        $recordXml = $soap->saveXML($record);
+        $this->assertIsString($recordXml);
+        $standalone = new DOMDocument;
+        $this->assertTrue($standalone->loadXML($recordXml));
+
+        $publicKey = new XMLSecurityKey(XMLSecurityKey::RSA_SHA256, ['type' => 'public']);
+        $publicKey->loadKey((new Certificate('test-certificate.p12', 'secret'))->getCertificate(), false, true);
+        $this->assertCount(2, (new XMLSecurityDSig)->verifyDocument($publicKey, $standalone));
     }
 
     public function test_submit_invoice_uses_production_wsdl_and_location_when_production_is_enabled(): void
@@ -286,7 +344,7 @@ class OnlineRegistryModeTest extends TestCase
 
         try {
             try {
-                $response = $this->sendForTimeoutTest($this->configuredVerifactu($soapClient), $operation);
+                $response = $this->sendRegistryOperation($this->configuredVerifactu($soapClient), $operation);
                 $this->assertNotContains($outcome, ['unexpected_creation_error', 'unexpected_call_error']);
                 $this->assertSame($outcome === 'success', $response->success);
 
@@ -327,7 +385,7 @@ class OnlineRegistryModeTest extends TestCase
         }
     }
 
-    private function sendForTimeoutTest(Verifactu $verifactu, string $operation): ResponseAeat
+    private function sendRegistryOperation(Verifactu $verifactu, string $operation): ResponseAeat
     {
         if ($operation === 'cancellation') {
             $recordId = DB::table('verifactu_records')->insertGetId([

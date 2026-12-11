@@ -423,8 +423,9 @@ class Verifactu
 
         $signedXml = null;
         $signedAt = Carbon::now();
+        $signOnlineRecord = $this->settings->signsOnlineRecords();
 
-        if ($this->settings->signsOnlineRecords()) {
+        if ($signOnlineRecord) {
             try {
                 $submission->signXml($this->certificate, $signedAt);
             } catch (CertificateException|\Exception $e) {
@@ -445,12 +446,10 @@ class Verifactu
         }
 
         try {
-            $envelopedDom = $submission->createEnvelopedXml($issuer);
+            $finalXml = $submission->createEnvelopedRequestXml($issuer, $signOnlineRecord ? $signedXml : null);
         } catch (DOMException $e) {
             return $this->responseWithErrors('XML cannot be enveloped: '.$e->getMessage());
         }
-
-        $finalXml = $submission->sanitizeXml($envelopedDom);
 
         $readTimeout = max(1, (int) config('tlt-verifactu.aeat.read_timeout', 20));
         $soapOptions = [
@@ -741,8 +740,9 @@ class Verifactu
 
         $signedXml = null;
         $signedAt = Carbon::now();
+        $signOnlineRecord = $this->settings->signsOnlineRecords();
 
-        if ($this->settings->signsOnlineRecords()) {
+        if ($signOnlineRecord) {
             try {
                 $cancellation->signXml($this->certificate, $signedAt);
             } catch (CertificateException|\Exception $e) {
@@ -763,12 +763,10 @@ class Verifactu
         }
 
         try {
-            $envelopedDom = $cancellation->createEnvelopedXml($issuer);
+            $finalXml = $cancellation->createEnvelopedRequestXml($issuer, $signOnlineRecord ? $signedXml : null);
         } catch (DOMException $e) {
             return $this->responseWithErrors('XML cannot be enveloped: '.$e->getMessage());
         }
-
-        $finalXml = $cancellation->sanitizeXml($envelopedDom);
 
         $readTimeout = max(1, (int) config('tlt-verifactu.aeat.read_timeout', 20));
         $soapOptions = [

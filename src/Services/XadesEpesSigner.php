@@ -11,6 +11,7 @@ use RobRichards\XMLSecLibs\XMLSecurityDSig;
 use RobRichards\XMLSecLibs\XMLSecurityKey;
 use RuntimeException;
 use Taiwanleaftea\TltVerifactu\Classes\Certificate;
+use Taiwanleaftea\TltVerifactu\Exceptions\CertificateException;
 
 class XadesEpesSigner
 {
@@ -34,6 +35,11 @@ class XadesEpesSigner
 
     public const string CERTIFICATE_DIGEST_ALGORITHM = XMLSecurityDSig::SHA1;
 
+    /**
+     * @throws \DOMException
+     * @throws CertificateException
+     * @throws \Throwable
+     */
     public function sign(DOMDocument $dom, Certificate $certificate, ?Carbon $signingTime = null): DOMDocument
     {
         $signatureId = XMLSecurityDSig::generateGUID('xmldsig-');
@@ -83,6 +89,8 @@ class XadesEpesSigner
 
         $signature->add509Cert($certificate->getCertificate(), true, false, ['subjectName' => true]);
         $signature->sign($key);
+
+        $dom->formatOutput = false;
 
         return $dom;
     }
